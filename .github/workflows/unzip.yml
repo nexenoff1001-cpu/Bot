@@ -1,46 +1,79 @@
 name: Unzip and build
 
 on:
-  workflow_dispatch:
+workflow_dispatch:
 
 permissions:
-  contents: write
+contents: write
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+build:
+runs-on: ubuntu-latest
 
-      - name: Unzip
-        run: |
-          if ls *.zip >/dev/null 2>&1; then
-            mkdir tmp
-            unzip -q *.zip -d tmp
-            rm -f *.zip
-            SRC=$(find tmp -name settings.gradle -printf '%h\n' | head -n1)
-            rsync -a --exclude .github "$SRC"/ ./
-            rm -rf tmp
-            git config user.name "github-actions"
-            git config user.email "actions@github.com"
-            git add -A
-            git commit -m "Unpack project" || true
-            git push
-          fi
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
+  - name: Free disk space
+    run: |
+      sudo rm -rf /usr/share/dotnet
+      sudo rm -rf /opt/ghc
+      sudo apt-get clean
+      df -h
 
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.5
+  - name: Unzip project
+    run: |
+      set -e
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+      ZIP=$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1)
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LockClock-apk
-          path: app/build/outputs/apk/debug/*.apk
+      if [ -z "$ZIP" ]; then
+        echo "ZIP archive not found"
+        exit 1
+      fi
+
+      mkdir -p tmp
+      unzip -q "$ZIP" -d tmp
+
+      SRC=$(find tmp -name settings.gradle -o -name settings.gradle.kts | head -n 1)
+
+      if [ -z "$SRC" ]; then
+        echo "Gradle project not found in ZIP"
+        exit 1
+      fi
+
+      SRC_DIR=$(dirname "$SRC")
+
+      echo "Project directory: $SRC_DIR"
+
+      if [ "$SRC_DIR" != "." ]; then
+        cp -a "$SRC_DIR"/. ./
+      fi
+
+      rm -rf tmp
+      rm -f "$ZIP"
+
+      echo "Project extracted successfully"
+      ls -la
+
+  - name: Setup Java
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: 17
+
+  - name: Setup Gradle
+    uses: gradle/actions/setup-gradle@v4
+    with:
+      gradle-version: 8.5
+
+  - name: Build debug APK
+    run: |
+      gradle assembleDebug --no-daemon
+
+  - name: Upload APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: LockClock-apk
+      path: app/build/outputs/apk/debug/*.apk
+      if-no-files-found: error
